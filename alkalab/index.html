@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>AlkaLab</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- 口令解锁页（未验证前页面不含任何配方数据） -->
+  <div class="lock-screen" id="lockScreen">
+    <form class="lock-card" id="lockForm">
+      <div class="lock-brand">
+        <span class="logo">AL</span>
+        <strong>AlkaLab</strong>
+      </div>
+      <input id="lockInput" type="password" inputmode="text" autocomplete="current-password" placeholder="输入店内口令" required>
+      <div class="lock-err" id="lockErr" hidden></div>
+      <button class="btn is-primary lock-btn" id="lockBtn" type="submit">进入</button>
+    </form>
+  </div>
+
+  <div id="appShell" hidden>
+    <header class="appbar">
+      <div class="appbar-inner">
+        <div class="brand"><span class="logo">AL</span>AlkaLab</div>
+        <div class="appbar-right">
+          <nav class="tabs-top">
+            <button class="is-active" data-tab="order" type="button">做单</button>
+            <button data-tab="beans" type="button">豆单</button>
+            <button data-tab="check" type="button">清单<span class="count js-check-count"></span></button>
+          </nav>
+          <button class="btn-lock" id="lockOutBtn" type="button" title="锁定退出">锁定</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="app">
+      <!-- 做单 -->
+      <section class="view is-active" data-view="order">
+        <div class="order-layout">
+          <div class="menu">
+            <div class="menu-tools">
+              <div class="search-row">
+                <label class="search">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                  <input id="search" type="search" placeholder="搜索饮品" autocomplete="off">
+                </label>
+                <button class="btn-new" id="recipeAddBtn" type="button" title="新增饮品">+ 新增</button>
+              </div>
+              <div class="chips" id="chips"></div>
+            </div>
+            <div id="menuList"></div>
+          </div>
+
+          <aside class="sheet" id="sheet">
+            <div class="sheet-inner" id="sheetInner"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 豆单 -->
+      <section class="view" data-view="beans">
+        <div class="view-head">
+          <h2>豆单<span class="mod-tag" id="beanModTag" hidden>云端已同步</span></h2>
+          <button class="btn" id="beanEditBtn" type="button">编辑</button>
+        </div>
+        <div class="bean-list" id="beanList"></div>
+        <div class="bean-tools" id="beanTools" hidden>
+          <button class="btn-add" id="beanAddBtn" type="button">+ 添加豆子</button>
+          <div class="bean-tools-row">
+            <button class="btn" id="beanResetBtn" type="button">恢复默认</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 清单 -->
+      <section class="view" data-view="check">
+        <div class="view-head">
+          <h2>班次清单</h2>
+          <button class="btn" id="checkResetBtn" type="button">重置</button>
+        </div>
+        <div class="progress">
+          <div class="bar"><i id="checkBar"></i></div>
+          <span class="js-check-count"></span>
+        </div>
+        <div class="cgroups" id="checkGroups"></div>
+      </section>
+    </main>
+
+    <nav class="tabs-bottom">
+      <button class="is-active" data-tab="order" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6V8zM17 10h1.5a2.5 2.5 0 0 1 0 5H17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        做单
+      </button>
+      <button data-tab="beans" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="6.5" ry="9" transform="rotate(35 12 12)" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.6 17.4c2-2 1-4.4 3.4-6s2.6-3.4 3.4-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        豆单
+      </button>
+      <button data-tab="check" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 12.5l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>清单 <span class="js-check-count"></span></span>
+      </button>
+    </nav>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script src="./beans-config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

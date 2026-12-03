@@ -18,13 +18,53 @@ window.createYangzhouMap = function ({ page, entries, config, coordinates, model
   }
   const records = new Map();
   let activeCategory = '全部';
+  const selectedTiers = new Set();
+  const tierButtons = new Map();
+  const categoryButtons = new Map();
   let map;
   let api;
   let starting;
   let positionMarker;
   let accuracyCircle;
+  let highlightTimer;
+  let appliedDark = null;
+  let resizeObserver;
   const eligible = entries.filter(model.mapEligible);
   let incomplete = false;
+  function isDarkTheme() {
+    const theme = typeof document !== 'undefined' ? document.documentElement?.dataset?.theme : '';
+    if (theme === 'dark') return true;
+    if (theme === 'light') return false;
+    return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+  function syncMapStyle() {
+    if (!map?.setMapStyle) return;
+    const nextDark = isDarkTheme();
+    if (nextDark === appliedDark) return;
+    appliedDark = nextDark;
+    map.setMapStyle(nextDark ? 'amap://styles/dark' : 'amap://styles/normal');
+  }
+  function isRecordVisible(record) {
+    const categoryOk = activeCategory === '全部' || record.entry.category === activeCategory;
+    const tierOk = selectedTiers.size === 0 || selectedTiers.has(record.entry.tier);
+    return categoryOk && tierOk;
+  }
+  function syncLegendUI() {
+    const filtering = selectedTiers.size > 0;
+    tierButtons.forEach((badge, tierId) => {
+      const active = !filtering || selectedTiers.has(tierId);
+      badge.classList.toggle('is-muted', !active);
+      badge.classList.toggle('is-focused', filtering && selectedTiers.has(tierId));
+      badge.setAttribute('aria-pressed', String(active));
+    });
+  }
+  function syncCategoryUI() {
+    categoryButtons.forEach((button, category) => {
+      const selected = category === activeCategory;
+      button.classList.toggle('is-active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+  }
   function markerContent(entry) {
     const button = document.createElement('button');
     button.type = 'button'; button.className = 'yz-map-marker';
@@ -36,7 +76,7 @@ window.createYangzhouMap = function ({ page, entries, config, coordinates, model
   function applyFilter() {
     let shown = 0;
     records.forEach(record => {
-      const visible = activeCategory === '全部' || record.entry.category === activeCategory;
+      const visible = isRecordVisible(record);
       [...record.overlays].forEach(overlay => visible ? overlay.show() : overlay.hide());
       if (visible) shown++;
     });
@@ -49,7 +89,7 @@ window.createYangzhouMap = function ({ page, entries, config, coordinates, model
     const offsets = [[0, 0], [0, 44], [-76, 0], [76, 0], [0, -44], [-76, 44], [76, 44], [-76, -44], [76, -44], [0, 88]];
     records.forEach(record => {
       if (record.leader) { map.remove(record.leader); record.overlays = record.overlays.filter(overlay => overlay !== record.leader); record.leader = null; }
-      if (activeCategory !== '全部' && record.entry.category !== activeCategory) return;
+      if (!isRecordVisible(record)) return;
       const pixel = map.lngLatToContainer(record.position);
       const x = pixel.getX(); const y = pixel.getY();
       const width = record.content.offsetWidth || (model.labelOf(record.entry).length * 14 + 24);
@@ -69,23 +109,43 @@ window.createYangzhouMap = function ({ page, entries, config, coordinates, model
   }
   function fit() {
     if (!map) return;
-    const visible = [...records.values()].filter(record => activeCategory === '全部' || record.entry.category === activeCategory).flatMap(record => record.overlays.filter(overlay => overlay !== record.leader));
+    const visible = [...records.values()].filter(isRecordVisible).flatMap(record => record.overlays.filter(overlay => overlay !== record.leader));
     if (visible.length) map.setFitView(visible, false, [48, 48, 48, 48], 16);
   }
   ['全部', ...new Set(eligible.map(entry => entry.category))].forEach(category => {
     const button = document.createElement('button'); button.type = 'button'; button.textContent = category;
+    categoryButtons.set(category, button);
     button.classList.toggle('is-active', category === activeCategory);
     button.setAttribute('aria-pressed', String(category === activeCategory));
     button.addEventListener('click', () => {
       activeCategory = category;
-      [...button.parentElement.children].forEach(tab => { tab.classList.toggle('is-active', tab === button); tab.setAttribute('aria-pressed', String(tab === button)); });
-      if (map) { const count = applyFilter(); fit(); status.textContent = `当前分类 ${count} 个地点。点击评级查看详情。`; }
+      syncCategoryUI();
+      if (map) { const count = applyFilter(); fit(); status.textContent = count ? `当前显示 ${count} 处地点。点击评级查看详情。` : '当前筛选下没有收录的地点。'; }
     });
     panel.querySelector('[data-map-tabs]').append(button);
   });
   model.tiers.forEach(tier => {
-    const badge = document.createElement('span'); badge.className = 'yz-map-key'; badge.textContent = tier.label;
-    badge.style.setProperty('--tier-color', tier.color); panel.querySelector('[data-map-legend]').append(badge);
+    const badge = document.createElement('button'); badge.type = 'button'; badge.className = 'yz-map-key'; badge.textContent = tier.label;
+    badge.setAttribute('aria-pressed', 'true');
+    badge.setAttribute('title', `筛选「${tier.label}」档位`);
+    badge.style.setProperty('--tier-color', tier.color);
+    tierButtons.set(tier.id, badge);
+    badge.addEventListener('click', () => {
+      if (selectedTiers.size === 0) selectedTiers.add(tier.id);
+      else if (selectedTiers.has(tier.id)) selectedTiers.delete(tier.id);
+      else {
+        selectedTiers.add(tier.id);
+        if (selectedTiers.size === model.tiers.length) selectedTiers.clear();
+      }
+      syncLegendUI();
+      if (map) {
+        const count = applyFilter(); fit();
+        status.textContent = selectedTiers.size
+          ? (count ? `已筛选 ${count} 处地点（再次点击图例可恢复全部）。` : '所选评级下暂无地图地点（再次点击图例可恢复全部）。')
+          : `已显示全部 ${count} 处地点。`;
+      }
+    });
+    panel.querySelector('[data-map-legend]').append(badge);
   });
   function loadApi() {
     if (window.AMapLoader) return load();
@@ -188,37 +248,94 @@ window.createYangzhouMap = function ({ page, entries, config, coordinates, model
     finally { locateButton.disabled = false; }
   });
   fitButton.addEventListener('click', fit);
-  return {
-    async show() {
-      if (!config.key || !config.service_host) {
-        unavailable.hidden = false; status.textContent = '地图暂时不可用，请稍后再试。'; return;
-      }
-      if (map) { requestAnimationFrame(() => map.resize()); return; }
-      if (starting) return;
-      status.textContent = '正在连接高德地图…';
-      starting = (async () => {
-        try {
-          // Also supports an already-running Hexo preview with an older page wrapper.
-          // This fetch is a static file on this blog, never a provider place search.
-          if (!coordinates) {
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 8000);
-            try {
-              const response = await fetch('/yangzhou/coordinates.json', { cache: 'no-cache', signal: controller.signal });
-              if (!response.ok) throw new Error();
-              coordinates = await response.json();
-            } catch { throw new Error('地图地点暂时无法加载，请稍后重试。'); }
-            finally { clearTimeout(timeout); }
-          }
-          api = await loadApi(); canvas.hidden = false;
-          map = new api.Map(canvas, { center: [119.428, 32.394], zoom: 13, viewMode: '2D', features: ['bg', 'road', 'building'], showLabel: false });
-          if (map.on) ['complete', 'zoomend', 'moveend', 'resize'].forEach(event => map.on(event, layoutMarkers));
-          map.addControl(new api.Scale()); map.addControl(new api.ToolBar());
-          locateButton.disabled = false; fitButton.disabled = false;
-          populate();
-        } catch { canvas.hidden = true; unavailable.hidden = false; status.textContent = '地图暂时无法加载，请稍后刷新重试。'; starting = null; }
-      })();
-      await starting;
+  if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.documentElement) {
+    new MutationObserver(syncMapStyle).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+  if (typeof matchMedia === 'function') {
+    matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', syncMapStyle);
+  }
+  async function show() {
+    if (!config.key || !config.service_host) {
+      unavailable.hidden = false; status.textContent = '地图暂时不可用，请稍后再试。'; return;
     }
-  };
+    if (map) {
+      requestAnimationFrame(() => map.resize?.());
+      setTimeout(() => map?.resize?.(), 850);
+      return;
+    }
+    if (starting) return starting;
+    status.textContent = '正在连接高德地图…';
+    starting = (async () => {
+      try {
+        // Also supports an already-running Hexo preview with an older page wrapper.
+        // This fetch is a static file on this blog, never a provider place search.
+        if (!coordinates) {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 8000);
+          try {
+            const response = await fetch('/yangzhou/coordinates.json', { cache: 'no-cache', signal: controller.signal });
+            if (!response.ok) throw new Error();
+            coordinates = await response.json();
+          } catch { throw new Error('地图地点暂时无法加载，请稍后重试。'); }
+          finally { clearTimeout(timeout); }
+        }
+        api = await loadApi(); canvas.hidden = false;
+        appliedDark = isDarkTheme();
+        const mapOptions = { center: [119.428, 32.394], zoom: 13, viewMode: '2D', features: ['bg', 'road', 'building'], showLabel: false };
+        if (appliedDark) mapOptions.mapStyle = 'amap://styles/dark';
+        map = new api.Map(canvas, mapOptions);
+        if (map.on) {
+          map.on('complete', () => { map?.resize?.(); layoutMarkers(); });
+          ['zoomend', 'moveend', 'resize'].forEach(event => map.on(event, layoutMarkers));
+        }
+        if (typeof ResizeObserver === 'function' && !resizeObserver) {
+          resizeObserver = new ResizeObserver(() => map?.resize?.());
+          resizeObserver.observe(canvas);
+        }
+        map.addControl(new api.Scale()); map.addControl(new api.ToolBar());
+        locateButton.disabled = false; fitButton.disabled = false;
+        populate();
+        requestAnimationFrame(() => map?.resize?.());
+        setTimeout(() => map?.resize?.(), 850);
+      } catch { canvas.hidden = true; unavailable.hidden = false; status.textContent = '地图暂时无法加载，请稍后刷新重试。'; starting = null; }
+    })();
+    await starting;
+  }
+  function hasEntry(entry) {
+    if (!entry || !config.key || !config.service_host || !model.mapEligible(entry) || !coordinates) return false;
+    if (entry.mapSpec?.street) return !model.staticStreetFor(entry, coordinates).issue;
+    return model.targetsFor(entry).some(item => {
+      const target = { kind: entry.category === '景点' ? 'sight' : 'food', ...item };
+      return model.staticPlacesFor(target, coordinates).places.length > 0;
+    });
+  }
+  async function focusEntry(entry) {
+    if (!entry) return;
+    await show();
+    if (!map) return;
+    const key = model.normalize(entry.name);
+    const matches = [...records.values()].filter(record => record.entry === entry || model.normalize(record.entry.name) === key);
+    if (!matches.length) return;
+    if (!matches.every(isRecordVisible)) {
+      if (activeCategory !== '全部' && activeCategory !== entry.category) activeCategory = '全部';
+      if (selectedTiers.size > 0 && !selectedTiers.has(entry.tier)) selectedTiers.clear();
+      syncCategoryUI();
+      syncLegendUI();
+      applyFilter();
+    }
+    if (matches.length === 1) {
+      map.setZoomAndCenter?.(16, matches[0].position);
+    } else {
+      const overlays = matches.flatMap(record => record.overlays.filter(overlay => overlay !== record.leader));
+      if (overlays.length) map.setFitView?.(overlays, false, [64, 64, 64, 64], 16);
+    }
+    status.textContent = `已定位至「${entry.name}」${matches.length > 1 ? `（共 ${matches.length} 处）` : ''}。点击标记可重新打开详情。`;
+    records.forEach(record => record.content?.classList?.remove?.('is-highlighted'));
+    matches.forEach(record => record.content?.classList?.add?.('is-highlighted'));
+    clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(() => {
+      matches.forEach(record => record.content?.classList?.remove?.('is-highlighted'));
+    }, 2600);
+  }
+  return { show, hasEntry, focusEntry };
 };

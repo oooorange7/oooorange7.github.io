@@ -9,10 +9,24 @@
   const dialog = document.querySelector('[data-entry-dialog]');
   const palette = ['#82b6ca', '#9ab9a4', '#cdb69a', '#a9a4c5'];
   let activeCategory = '全部';
+  let orderedEntries = [];
+  let currentDialogEntry = null;
   page.querySelector('[data-entry-count]').textContent = entries.length;
   const countSuffix = page.querySelector('[data-entry-count]').nextSibling;
   if (countSuffix?.nodeType === 3) countSuffix.textContent = ' 条评价 · 持续更新';
 
+  function cleanRating(value) {
+    if (!value || value === '/') return '待吃';
+    if (value === '*') return '待评';
+    return String(value).replace(/^\[(.*)\]$/, '$1').trim() || '待评';
+  }
+  function cardSubtitle(entry) {
+    if (entry.tier === 'unrated') {
+      return activeCategory === '全部' ? `${entry.category} · ${cleanRating(entry.rating)}` : cleanRating(entry.rating);
+    }
+    if (activeCategory === '全部') return entry.group ? `${entry.category} · ${entry.group}` : entry.category;
+    return entry.group || cleanRating(entry.rating);
+  }
   function photoImage(entry, className) {
     const img = document.createElement('img');
     img.className = className;
@@ -23,9 +37,40 @@
     img.addEventListener('error', () => { img.hidden = true; }, { once: true });
     return img;
   }
+  const closeButton = dialog.querySelector('[data-dialog-close]');
+  const dialogScroll = dialog.querySelector('[data-dialog-scroll]');
+  const dialogFooter = dialog.querySelector('[data-dialog-footer]');
+  const prevButton = dialog.querySelector('[data-dialog-prev]');
+  const nextButton = dialog.querySelector('[data-dialog-next]');
+  const counterEl = dialog.querySelector('[data-dialog-counter]');
+  const mapJumpButton = dialog.querySelector('[data-dialog-map]');
+  function updateDialogNav(entry) {
+    const idx = orderedEntries.indexOf(entry);
+    const hasList = idx >= 0 && orderedEntries.length > 1;
+    if (prevButton && prevButton !== closeButton) {
+      prevButton.disabled = !hasList || idx <= 0;
+      prevButton.hidden = !hasList;
+    }
+    if (nextButton && nextButton !== closeButton) {
+      nextButton.disabled = !hasList || idx >= orderedEntries.length - 1;
+      nextButton.hidden = !hasList;
+    }
+    if (counterEl && counterEl !== closeButton) {
+      counterEl.hidden = !hasList;
+      counterEl.textContent = hasList ? `${idx + 1} / ${orderedEntries.length}` : '';
+    }
+    const hideMapJump = activeView === 'map' || !(mapView.hasEntry?.(entry));
+    if (mapJumpButton && mapJumpButton !== closeButton) {
+      mapJumpButton.hidden = hideMapJump;
+    }
+    if (dialogFooter && dialogFooter !== closeButton) {
+      dialogFooter.hidden = !hasList && hideMapJump;
+    }
+  }
   function openDialog(entry, poi) {
+    currentDialogEntry = entry;
     dialog.querySelector('[data-dialog-title]').textContent = poi?.name || entry.name;
-    dialog.querySelector('[data-dialog-meta]').textContent = `${entry.category}${entry.group ? ` · ${entry.group}` : ''} / ${entry.rating === '/' ? '待吃' : entry.rating === '*' ? '待评' : entry.rating || '待评'}`;
+    dialog.querySelector('[data-dialog-meta]').textContent = `${entry.category}${entry.group ? ` · ${entry.group}` : ''} / ${cleanRating(entry.rating)}`;
     dialog.querySelector('[data-dialog-content]').innerHTML = entry.detailHTML;
     window.YangzhouFeedback?.setEntry(dialog, entry);
     const location = dialog.querySelector('[data-dialog-location]');
@@ -51,8 +96,10 @@
         credit.append(document.createTextNode(`图片来源：${entry.photo.credit}`));
       }
     }
+    updateDialogNav(entry);
     if (!dialog.open) dialog.showModal();
-    dialog.scrollTop = 0;
+    if (dialogScroll && dialogScroll !== closeButton) dialogScroll.scrollTop = 0;
+    else dialog.scrollTop = 0;
   }
   function cardFor(entry, index) {
     const card = document.createElement('button'); card.type = 'button'; card.className = 'yz-card';
@@ -64,21 +111,38 @@
     if (entry.image) cover.append(photoImage(entry, 'yz-card-photo'));
     const copy = document.createElement('span'); copy.className = 'yz-card-copy';
     const name = document.createElement('strong'); name.textContent = entry.name;
-    const rating = document.createElement('small'); rating.textContent = entry.rating === '/' ? '待吃' : entry.rating === '*' ? '待评' : entry.rating || '待评';
+    const rating = document.createElement('small'); rating.textContent = cardSubtitle(entry);
     copy.append(name, rating); card.append(cover, copy);
     card.addEventListener('click', () => openDialog(entry));
     return card;
   }
   function render() {
     tierList.replaceChildren();
+    orderedEntries = [];
     const filtered = entries.filter(entry => activeCategory === '全部' || entry.category === activeCategory);
     model.tiers.forEach(tier => {
       const row = document.createElement('section'); row.className = 'yz-tier-row'; row.style.setProperty('--tier-color', tier.color);
       row.setAttribute('data-yz-reveal', '');
-      const title = document.createElement('h2'); title.className = 'yz-tier-name'; title.textContent = tier.label;
+      const title = document.createElement('h2'); title.className = 'yz-tier-name';
+      const labelSpan = document.createElement('span');
+      if (tier.label.includes('/')) {
+        tier.label.split('/').map(part => part.trim()).forEach((part, idx) => {
+          if (idx) {
+            const sep = document.createElement('span'); sep.className = 'yz-tier-sep'; sep.textContent = '/';
+            labelSpan.append(sep);
+          }
+          const partSpan = document.createElement('span'); partSpan.textContent = part;
+          labelSpan.append(partSpan);
+        });
+      } else {
+        labelSpan.textContent = tier.label;
+      }
       const cards = document.createElement('div'); cards.className = 'yz-tier-cards';
       const items = filtered.filter(entry => entry.tier === tier.id).sort(model.compareRatings);
+      const countSpan = document.createElement('span'); countSpan.className = 'yz-tier-count'; countSpan.textContent = `${items.length} 项`;
+      title.append(labelSpan, countSpan);
       if (items.length) {
+        orderedEntries.push(...items);
         const groups = new Map();
         items.forEach(entry => {
           const score = model.ratingScore(entry.rating);
@@ -89,7 +153,7 @@
           const block = document.createElement('div'); block.className = 'yz-rating-group';
           if (groups.size > 1) {
             const label = document.createElement('p'); label.className = 'yz-rating-label';
-            label.textContent = [...new Set(group.map(entry => entry.rating))].join(' / ');
+            label.textContent = [...new Set(group.map(entry => cleanRating(entry.rating)))].join(' / ');
             block.append(label);
           }
           const grid = document.createElement('div'); grid.className = 'yz-rating-grid';
@@ -104,7 +168,11 @@
   }
   const tabs = page.querySelector('[data-category-tabs]');
   ['全部', ...new Set(entries.map(entry => entry.category))].forEach(category => {
-    const button = document.createElement('button'); button.type = 'button'; button.textContent = category;
+    const button = document.createElement('button'); button.type = 'button';
+    const label = document.createElement('span'); label.textContent = category;
+    const count = document.createElement('span'); count.className = 'yz-tab-count';
+    count.textContent = String(category === '全部' ? entries.length : entries.filter(entry => entry.category === category).length);
+    button.append(label, count);
     button.classList.toggle('is-active', category === activeCategory); button.setAttribute('aria-pressed', String(category === activeCategory));
     button.addEventListener('click', () => {
       activeCategory = category;
@@ -114,7 +182,38 @@
     tabs.append(button);
   });
   const mapView = window.createYangzhouMap({ page, entries, config: data.amap, coordinates: data.coordinates, model, openDialog });
-  dialog.querySelector('[data-dialog-close]').addEventListener('click', () => dialog.close());
+  closeButton.addEventListener('click', () => dialog.close());
+  if (prevButton && prevButton !== closeButton) {
+    prevButton.addEventListener('click', () => {
+      const idx = orderedEntries.indexOf(currentDialogEntry);
+      if (idx > 0) openDialog(orderedEntries[idx - 1]);
+    });
+  }
+  if (nextButton && nextButton !== closeButton) {
+    nextButton.addEventListener('click', () => {
+      const idx = orderedEntries.indexOf(currentDialogEntry);
+      if (idx >= 0 && idx < orderedEntries.length - 1) openDialog(orderedEntries[idx + 1]);
+    });
+  }
+  if (mapJumpButton && mapJumpButton !== closeButton) {
+    mapJumpButton.addEventListener('click', () => {
+      const target = currentDialogEntry;
+      dialog.close();
+      if (!target) return;
+      setView('map', { navigate: true });
+      mapView.focusEntry?.(target);
+    });
+  }
+  dialog.addEventListener('keydown', event => {
+    if (!dialog.open || !currentDialogEntry) return;
+    if (event.target?.closest?.('input, textarea, select')) return;
+    const idx = orderedEntries.indexOf(currentDialogEntry);
+    if (event.key === 'ArrowLeft' && idx > 0) {
+      event.preventDefault(); openDialog(orderedEntries[idx - 1]);
+    } else if (event.key === 'ArrowRight' && idx >= 0 && idx < orderedEntries.length - 1) {
+      event.preventDefault(); openDialog(orderedEntries[idx + 1]);
+    }
+  });
   dialog.addEventListener('click', event => {
     const rect = dialog.getBoundingClientRect();
     if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) dialog.close();
